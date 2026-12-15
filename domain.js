@@ -3,8 +3,23 @@ const dayMs = 86400000;
 const shiftMs = 8 * 3600000;
 export const roles = { manager: "店长", reception: "接待", player: "陪玩" };
 export const ranges = { today: "今日", week: "本周", month: "本月" };
+export const projectCategories = {
+  game: "游戏类", voice: "语聊类", song: "歌单类", other: "其他", gift: "礼物区", naming: "冠名区",
+};
+export const categoryOf = project => Object.hasOwn(projectCategories,project?.category) ? project.category : "other";
+
+export function customPeriod(start, end) {
+  const midnight = date => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NaN;
+    const at = Date.parse(date + "T00:00:00+08:00");
+    return Number.isFinite(at) && clockValue(at).slice(0,10) === date ? at : NaN;
+  };
+  const from = midnight(start), last = midnight(end);
+  return from <= last ? [from,last + dayMs] : null;
+}
 
 export function period(range, now = Date.now()) {
+  if (typeof range === "object") return customPeriod(range.start,range.end);
   const local = new Date(now + shiftMs);
   const y = local.getUTCFullYear(), m = local.getUTCMonth(), d = local.getUTCDate();
   const midnight = Date.UTC(y, m, d) - shiftMs;

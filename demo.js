@@ -10,10 +10,10 @@ const initial = {
     {id:"p4",name:"桃枝",username:"taozhi",role:"player",password:"demo123"},
   ],
   projects: [
-    {id:"j1",name:"游戏陪玩 · 标准局",amount:8800,active:true},
-    {id:"j2",name:"语音陪伴 · 1 小时",amount:12000,active:true},
-    {id:"j3",name:"双排上分 · 进阶局",amount:18000,active:true},
-    {id:"j4",name:"游戏陪玩 · 包段",amount:26000,active:true},
+    {id:"j1",name:"游戏陪玩 · 标准局",category:"game",amount:8800,active:true},
+    {id:"j2",name:"语音陪伴 · 1 小时",category:"voice",amount:12000,active:true},
+    {id:"j3",name:"双排上分 · 进阶局",category:"game",amount:18000,active:true},
+    {id:"j4",name:"游戏陪玩 · 包段",category:"game",amount:26000,active:true},
   ],
   orders: [], reports: [],
 };

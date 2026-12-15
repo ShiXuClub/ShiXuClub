@@ -100,6 +100,8 @@ img {display:block}
 .segmented {display:flex;border-radius:8px;background:#f3f4fa;padding:3px;flex:none;gap:2px}
 .segmented button {min-height:27px;padding:3px 9px;color:var(--muted);white-space:nowrap;border:0;border-radius:6px;background:none;font-size:11px}
 .segmented button.selected {background:#fff;color:#5366b4;box-shadow:0 1px 3px #40486c1a;font-weight:750}
+.range-controls {display:grid;justify-items:end;gap:4px;flex:none}
+.range-dates {color:var(--muted);font-size:10px;white-space:nowrap}
 .summary-strip {margin:0 17px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-radius:9px;background:#f7f8fe;padding:11px 4px}
 .summary-strip div {min-width:0;padding:0 8px}
 .summary-strip div+div {border-left:1px solid #e8ebf7}
@@ -180,8 +182,9 @@ footer {text-align:center;padding:21px 0;color:var(--subtle);font-size:11px}
 .primary.confirm-delete:hover {background:#882f47}
 .delete-target {font-weight:700;overflow-wrap:anywhere}
 .delete-note {color:var(--muted);line-height:1.65;margin-top:8px}
-.delete-error {color:#a23d58;margin-top:8px}
-.tabs {display:flex;gap:6px;margin-bottom:12px}
+.form-error {color:#a23d58;margin-top:8px}
+.date-note {color:var(--muted);font-size:12px;margin-top:10px;line-height:1.55}
+.tabs {display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .tabs button {border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:13px;padding:9px 13px;font-weight:600}
 .tabs button.active {color:#5061b3;background:#eaf0ff}
 .tabs span {display:inline-block;margin-left:3px;background:#fff9;padding:1px 5px;border-radius:4px;font-size:10px}

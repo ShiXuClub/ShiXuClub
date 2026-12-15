@@ -1,7 +1,7 @@
 import { icon } from "./icons.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { demoStore } from "./demo.js";
-import { approvedOrder, cents, clockValue, dateLabel, dateTime, earnings, filterPeriod, money, number, parseClock, period, ranges, roles, split, stats } from "./domain.js";
+import { approvedOrder, categoryOf, cents, clockValue, customPeriod, dateLabel, dateTime, earnings, filterPeriod, money, number, parseClock, period, projectCategories, ranges, roles, split, stats } from "./domain.js";
 
 const root = document.querySelector("#app");
 const commonNav = {
@@ -12,8 +12,10 @@ const commonNav = {
 const managerPages = ["home","projects","orders","finance","people","bosses"];
 const playerPages = ["home","report","mine","finance"];
 const defaultRange = "today";
+const categoryOptions = Object.entries(projectCategories);
 const emptyDb = () => ({people:[],projects:[],orders:[],reports:[],receptionIncome:[]});
-const state = { person:null, db:emptyDb(), page:"home", range:defaultRange, orderTab:"approved", memberTab:"ranking", side:"manager", menu:false, modal:null, error:"" };
+const state = { person:null, db:emptyDb(), page:"home", range:defaultRange, customDates:null, projectCategory:"all",
+  orderTab:"approved", memberTab:"ranking", side:"manager", menu:false, modal:null, error:"" };
 let store;
 let toastTimer;
 let refreshing = 0;
@@ -23,7 +25,8 @@ const renderResults = new Map();
 const e = value => String(value ?? "").replace(/[&<>"']/g, character=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[character]));
 const isManager = () => state.person?.role === "manager";
 const recent = orders => [...orders].sort((first,second)=>second.at - first.at);
-const list = () => recent(filterPeriod(state.db.orders,state.range));
+const selectedRange = () => state.range === "custom" ? state.customDates : state.range;
+const list = () => recent(filterPeriod(state.db.orders,selectedRange()));
 function withReceptionIncome(orders, income) {
   const totals = stats(orders,state.person);
   const reception = income.reduce((sum,entry)=>sum + entry.amount,0);
@@ -91,6 +94,8 @@ async function enter(person) {
   state.error = "";
   state.page = "home";
   state.range = defaultRange;
+  state.customDates = null;
+  state.projectCategory = "all";
   state.orderTab = "approved";
   state.memberTab = "ranking";
   state.menu = false;
@@ -100,8 +105,11 @@ async function enter(person) {
 }
 
 function rangePicker() {
-  return `<div class="segmented" aria-label="统计范围">${Object.entries(ranges).map(([key,label])=>
-    `<button type="button" data-act="range" data-value="${key}" aria-pressed="${state.range === key}" class="${state.range === key ? "selected" : ""}">${label}</button>`).join("")}</div>`;
+  const custom = state.range === "custom";
+  return `<div class="range-controls"><div class="segmented" role="group" aria-label="统计范围">${Object.entries(ranges).map(([key,label])=>
+    `<button type="button" data-act="range" data-value="${key}" aria-pressed="${state.range === key}" class="${state.range === key ? "selected" : ""}">${label}</button>`).join("")}
+    <button type="button" data-act="custom-range" aria-pressed="${custom}" class="${custom ? "selected" : ""}">自定义</button>
+    </div>${custom ? `<small class="range-dates">${e(state.customDates.start)} 至 ${e(state.customDates.end)}</small>` : ""}</div>`;
 }
 function sidebar() {
   const groups = isManager() ? [["总览",managerPages.slice(0,1)],["业务管理",managerPages.slice(1)]] : [["总览",playerPages.slice(0,1)],["业务管理",playerPages.slice(1)]];
@@ -142,7 +150,7 @@ function metricCards() {
 }
 
 function dashboard() {
-  const data = list(), current = withReceptionIncome(data,filterPeriod(state.db.receptionIncome,state.range));
+  const data = list(), current = withReceptionIncome(data,filterPeriod(state.db.receptionIncome,selectedRange()));
   const breakdown = [
     ["总单量", number(current.count) + " 单"],["总金额",money(current.amount)],
     ["接待收益",money(current.reception)],["陪玩收益",money(current.player)],
@@ -175,7 +183,7 @@ function dashboard() {
       <div class="summary-strip">${breakdown.map(([label,value],index)=>`<div class="${index === 4 ? "highlight" : ""}"><span>${label}</span><strong>${value}</strong></div>`).join("")}</div>
       ${trend(data)}
     </section>
-    <section class="panel split-panel">${panelHeader("layers",isManager() ? "收益分布" : "我的收益分布",badge(ranges[state.range],"quiet"))}${composition}</section>
+    <section class="panel split-panel">${panelHeader("layers",isManager() ? "收益分布" : "我的收益分布",badge(ranges[state.range] || "自定义","quiet"))}${composition}</section>
   </div>
   <section class="panel recent-panel">${panelHeader("orders","近期订单",action("page","查看全部"+icon("arrow",15),"plain-link",isManager() ? "orders" : "mine"))}
     ${orderTable(recent(state.db.orders),{key:"recent",label:"近期订单",compact:true,limit:5})}
@@ -183,14 +191,15 @@ function dashboard() {
 }
 
 function trend(orders) {
-  const [start,end] = period(state.range);
+  const [start,end] = period(selectedRange());
   const hour = 3600000, day = hour * 24;
-  const interval = state.range === "today" ? 4 * hour : state.range === "week" ? day : day * 5;
+  const singleDay = end - start === day;
+  const interval = singleDay ? 4 * hour : state.range === "month" ? day * 5 : Math.ceil((end-start) / (7 * day)) * day;
   const buckets = Array.from({length:Math.ceil((end-start)/interval)},(_,index)=>({ at:start + index*interval, amount:0 }));
   for (const order of orders) buckets[Math.floor((order.at-start)/interval)].amount += order.amount;
   const max = Math.max(1,...buckets.map(bucket=>bucket.amount));
   return `<div class="trend"><div class="trend-top"><span>营收走势</span><span>总金额</span></div><div class="chart-bars" role="list" aria-label="营收走势">${buckets.map(({at,amount})=>{
-    const label = state.range === "today" ? clockValue(at).slice(11) : clockValue(at).slice(5,10).replace("-","/");
+    const label = singleDay ? clockValue(at).slice(11) : clockValue(at).slice(5,10).replace("-","/");
     return `<div class="bar-col" role="listitem" tabindex="0" aria-label="${label} ${money(amount)}"><div class="bar-area"><span class="bar-tip">${money(amount)}</span><i style="--bar:${Math.round(amount/max*100)}%"></i></div><small>${label}</small></div>`;
   }).join("")}</div></div>`;
 }
@@ -260,21 +269,25 @@ function orderTable(orders,{key,label,pending=false,compact=false,limit,canDelet
 }
 
 function projectsPage() {
-  const rows = [...state.db.projects].sort((a,b)=>Number(b.active)-Number(a.active) || a.name.localeCompare(b.name,"zh-CN"));
+  const category = state.projectCategory;
+  const rows = (category === "all" ? state.db.projects : state.db.projects.filter(project=>categoryOf(project) === category))
+    .slice().sort((a,b)=>Number(b.active)-Number(a.active) || a.name.localeCompare(b.name,"zh-CN"));
   return pageHeading("项目管理",action("project",buttonText("plus","新增项目"),"primary")) +
-    `<section class="panel">${panelHeader("box","项目与价格",badge(rows.length + " 个项目","quiet"))}
-    ${searchableTable(["项目名称","金额","状态","操作"],rows.map(project=>{
+    tabs([["all","全部"],...categoryOptions],category,"project-category","项目分类") +
+    `<section class="panel">${panelHeader("box",projectCategories[category] || "项目与价格",badge(rows.length + " 个项目","quiet"))}
+    ${searchableTable(["项目名称","分类","金额","状态","操作"],rows.map(project=>{
       const status = project.active ? "已启用" : "已停用";
+      const categoryLabel = projectCategories[categoryOf(project)];
       return {
-        terms:[project.name,money(project.amount),status],
-        cells:[e(project.name),sumCell(project.amount),badge(status,project.active ? "green" : "quiet"),
+        terms:[project.name,categoryLabel,money(project.amount),status],
+        cells:[e(project.name),badge(categoryLabel,"quiet"),sumCell(project.amount),badge(status,project.active ? "green" : "quiet"),
           rowActions(action("project","编辑","small-button",project.id),deleteButton("project",project.id))],
       };
-    }),{key:"projects",label:"项目",hint:"搜索项目名称、金额或状态",emptyMessage:"暂无项目"})}</section>`;
+    }),{key:"projects",label:"项目",hint:"搜索名称、分类、金额或状态",emptyMessage:"此分类暂无项目"})}</section>`;
 }
 
-function tabs(items, active, event) {
-  return `<div class="tabs" aria-label="切换视图">${items.map(([id,label])=>`<button type="button" data-act="${event}" data-value="${id}" class="${id === active ? "active" : ""}" aria-pressed="${id === active}">${label}</button>`).join("")}</div>`;
+function tabs(items, active, event, label="切换视图") {
+  return `<div class="tabs" role="group" aria-label="${label}">${items.map(([id,label])=>`<button type="button" data-act="${event}" data-value="${id}" class="${id === active ? "active" : ""}" aria-pressed="${id === active}">${label}</button>`).join("")}</div>`;
 }
 function ordersPage() {
   if (!isManager()) {
@@ -290,7 +303,7 @@ function ordersPage() {
 }
 function financePage() {
   const orders = list();
-  const receptionIncome = recent(filterPeriod(state.db.receptionIncome,state.range));
+  const receptionIncome = recent(filterPeriod(state.db.receptionIncome,selectedRange()));
   const value = withReceptionIncome(orders,receptionIncome);
   const labels = ["总金额","接待收益","陪玩收益",isManager() ? "团队收益" : "总收益"];
   const orderLabels = isManager() ? labels : ["总金额","陪玩收益"];
@@ -357,13 +370,27 @@ function field(label, input) {
 }
 const nameInput = (name,value="") => `<input name="${name}" value="${e(value)}" maxlength="60" required>`;
 const amountInput = (amount="") => `<input name="amount" type="number" min="0.01" max="1000000" step="0.01" value="${e(amount)}" required>`;
+const selectOptions = (choices,selected,placeholder) => option("",placeholder,selected) +
+  choices.map(([value,label])=>option(value,label,selected)).join("");
 function select(name,choices,selected="",placeholder="请选择") {
-  return `<select name="${name}" required>${option("",placeholder,selected)}${choices.map(([value,label])=>option(value,label,selected)).join("")}</select>`;
+  return `<select name="${name}" required>${selectOptions(choices,selected,placeholder)}</select>`;
 }
 function reportProject(id, report) {
   const project = state.db.projects.find(item=>item.id === id);
   if (!report || id !== report.projectId) return project;
-  return {id,name:report.projectName,amount:report.amount,removed:!project};
+  return {id,name:report.projectName,amount:report.amount,category:categoryOf(project),removed:!project};
+}
+function projectOptions(category, report, selected="") {
+  const projects = state.db.projects.filter(project=>project.active && project.id !== report?.projectId && categoryOf(project) === category);
+  if (report) {
+    const original = reportProject(report.projectId,report);
+    if (categoryOf(original) === category) projects.unshift(original);
+  }
+  const choices = projects.map(project=>[
+    project.id,`${project.name} · ${money(project.amount)}${project.removed ? "（已删除）" : ""}`,
+  ]);
+  const hint = category ? (choices.length ? "选择服务项目" : "此分类暂无可用项目") : "请先选择项目分类";
+  return selectOptions(choices,selected,hint);
 }
 function reviewMember(id, role, report) {
   const person = state.db.people.find(item=>item.id === id);
@@ -373,11 +400,10 @@ function reviewMember(id, role, report) {
 }
 function orderFields(report) {
   const review = Boolean(report);
-  const projects = state.db.projects.filter(project=>project.active && project.id !== report?.projectId);
+  const category = report ? categoryOf(reportProject(report.projectId,report)) : "";
   const receptions = state.db.people.filter(person=>person.role === "reception" && (review || person.id !== state.person.id));
   const players = state.db.people.filter(person=>person.role !== "manager");
   if (report) {
-    projects.unshift(reportProject(report.projectId,report));
     if (!players.some(person=>person.id === report.playerId)) players.unshift(reviewMember(report.playerId,"player",report));
     if (!receptions.some(person=>person.id === report.receptionId)) receptions.unshift(reviewMember(report.receptionId,"reception",report));
   }
@@ -387,7 +413,8 @@ function orderFields(report) {
     ${review ? field("陪玩昵称",select("playerId",participantOptions(players),report.playerId)) : ""}
     ${field("接待昵称",select("receptionId",participantOptions(receptions),report?.receptionId,"选择负责派单的接待"))}
     ${field("接单日期＆时间（北京时间）",`<input name="at" type="datetime-local" min="2000-01-01T00:00" max="2100-12-31T23:59" value="${clockValue(report?.at ?? Date.now())}" required>`)}
-    ${field("项目",select("projectId",projects.map(project=>[project.id,`${project.name} · ${money(project.amount)}${project.removed ? "（已删除）" : ""}`]),report?.projectId,"选择服务项目"))}
+    ${field("项目分类",select("category",categoryOptions,category,"选择项目分类"))}
+    ${field("项目",`<select name="projectId" required>${projectOptions(category,report,report?.projectId)}</select>`)}
     ${review ? field("总金额（元）",amountInput(report.amount / 100)) : ""}
     </div>`;
 }
@@ -418,6 +445,20 @@ function modalMarkup() {
   if (!state.modal) return "";
   const {type,id} = state.modal;
   let title = "", body = "";
+  if (type === "custom-range") {
+    title = "选择日期范围";
+    const today = clockValue(Date.now()).slice(0,10);
+    const {start,end} = state.customDates || {start:today,end:today};
+    body = `<form class="body-form" data-form="custom-range">
+      <div class="form-grid">
+        ${field("开始日期",`<input type="date" name="start" value="${e(start)}" required>`)}
+        ${field("结束日期",`<input type="date" name="end" value="${e(end)}" required>`)}
+      </div>
+      <p class="date-note">按北京时间统计，包含开始日期和结束日期当天。</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-actions">${action("close","取消","secondary")}<button class="primary">应用日期</button></div>
+    </form>`;
+  }
   const deletion = deletions[type];
   if (deletion) {
     const item = state.db[deletion.collection].find(entry=>entry.id === id);
@@ -425,7 +466,7 @@ function modalMarkup() {
     title = `删除${deletion.label}`;
     body = `<form class="body-form" data-form="delete">
       <p class="delete-target">${e(deletion.name(item))}</p><p class="delete-note">${deletion.note}</p>
-      <p class="delete-error" role="alert" hidden></p>
+      <p class="form-error" role="alert" hidden></p>
       <div class="form-actions">${action("close","取消","secondary")}<button class="primary confirm-delete">确认删除</button></div>
     </form>`;
   }
@@ -434,6 +475,7 @@ function modalMarkup() {
     title = project ? "编辑项目" : "新增项目";
     body = `<form class="body-form" data-form="project"><div class="form-grid">
       ${field("项目名称",nameInput("name",project?.name))}
+      ${field("项目分类",select("category",categoryOptions,project ? categoryOf(project) : state.projectCategory,"选择项目分类"))}
       ${field("金额（元）",amountInput(project ? project.amount / 100 : ""))}
       ${field("状态",select("active",[["yes","启用"],["no","停用"]],project?.active === false ? "no" : "yes"))}
     </div><div class="form-actions">${action("close","取消","secondary")}<button class="primary">保存项目</button></div></form>`;
@@ -523,7 +565,10 @@ function render() {
   </div>${modalMarkup()}`;
   if (draft) {
     const report = root.querySelector("#report-form");
-    for (const [name,value] of draft) report.elements[name].value = value;
+    for (const [name,value] of draft) {
+      if (name !== "projectId") report.elements[name].value = value;
+    }
+    report.elements.projectId.innerHTML = projectOptions(report.elements.category.value,null,draft.get("projectId"));
     const project = state.db.projects.find(item=>item.id === report.elements.projectId.value);
     root.querySelector("#report-split").innerHTML = commissionPreview(project?.amount || 0);
   }
@@ -558,6 +603,8 @@ function navigate(page) {
     searchQueries.clear();
     state.page = page;
     state.range = defaultRange;
+    state.customDates = null;
+    state.projectCategory = "all";
     state.orderTab = "approved";
     state.memberTab = "ranking";
   }
@@ -576,6 +623,11 @@ root.addEventListener("click",async event=>{
       case "page": navigate(value); break;
       case "pending": navigate("orders"); state.orderTab = "pending"; render(); break;
       case "range": state.range = value; render(); root.querySelector('.segmented .selected')?.focus(); break;
+      case "project-category":
+        state.projectCategory = value;
+        render();
+        root.querySelector(".tabs button.active")?.focus();
+        break;
       case "order-tab": state.orderTab = value; render(); break;
       case "member-tab": state.memberTab = value; render(); break;
       case "clear-search": {
@@ -598,6 +650,7 @@ root.addEventListener("click",async event=>{
         break;
       }
       case "project":
+      case "custom-range":
       case "person":
       case "review":
       case "person-detail":
@@ -630,11 +683,18 @@ root.addEventListener("input",event=>{
     return;
   }
   if (!form) return;
-  if (form.dataset.form === "report" && input.name === "projectId") {
+  const type = form.dataset.form;
+  if ((type === "report" || type === "review") && input.name === "category") {
+    const saved = type === "review" ? state.db.reports.find(item=>item.id === state.modal.id) : null;
+    form.elements.projectId.innerHTML = projectOptions(input.value,saved);
+    if (type === "review") form.elements.amount.value = "";
+    root.querySelector(`#${type}-split`).innerHTML = commissionPreview(0);
+  }
+  if (type === "report" && input.name === "projectId") {
     const project = state.db.projects.find(item=>item.id === input.value);
     root.querySelector("#report-split").innerHTML = commissionPreview(project?.amount || 0);
   }
-  if (form.dataset.form === "review") {
+  if (type === "review") {
     if (input.name === "projectId") {
       const report = state.db.reports.find(item=>item.id === state.modal.id);
       const project = reportProject(input.value,report);
@@ -657,6 +717,14 @@ root.addEventListener("submit",async event=>{
   form.dataset.busy = "true";
   buttons.forEach(button=>button.disabled = true);
   try {
+    if (kind === "custom-range") {
+      const {start,end} = values;
+      if (!customPeriod(start,end)) throw new Error("请选择有效日期，结束日期应等于或晚于开始日期。");
+      state.customDates = {start,end};
+      state.range = "custom";
+      closeModal();
+      return;
+    }
     if (kind === "login") {
       if (!values.account.trim()) throw new Error("请输入登录账号。");
       await enter(await store.login(values.account.trim(),values.password,state.side));
@@ -664,13 +732,14 @@ root.addEventListener("submit",async event=>{
     }
     if (kind === "delete") {
       if (!isManager() || !deletion) throw new Error("仅店长可以删除此记录。");
-      form.querySelector(".delete-error").hidden = true;
+      form.querySelector(".form-error").hidden = true;
       await store[deletion.method](id);
     }
     if (kind === "project") {
       const name = values.name.trim();
       if (!name) throw new Error("请输入项目名称。");
-      await store.saveProject({id,name,amount:cents(values.amount),active:values.active === "yes"});
+      if (!Object.hasOwn(projectCategories,values.category)) throw new Error("请选择项目分类。");
+      await store.saveProject({id,name,category:values.category,amount:cents(values.amount),active:values.active === "yes"});
     }
     if (kind === "person") {
       const name = values.name.trim(), username = values.username.trim().toLowerCase();
@@ -683,7 +752,7 @@ root.addEventListener("submit",async event=>{
       if (kind === "report") {
         const project = reportProject(values.projectId);
         const reception = state.db.people.find(person=>person.id === values.receptionId);
-        if (!project?.active) throw new Error("此项目不可报备，请选择其他项目。");
+        if (!project?.active || categoryOf(project) !== values.category) throw new Error("此项目不可报备，请重新选择项目。");
         const order = approvedOrder({boss,at},project,state.person,reception);
         const {boss:bossName,at:orderAt,projectId,projectName,amount,playerId,playerName,receptionId,receptionName} = order;
         await store.submit({boss:bossName,at:orderAt,projectId,projectName,amount,playerId,playerName,receptionId,receptionName,submittedAt:Date.now()});
@@ -704,7 +773,7 @@ root.addEventListener("submit",async event=>{
     notify(deletion ? `${deletion.label}已删除` :
       {project:"项目已保存",person:"账号已保存",report:"报备已提交，等待店长审核",review:"订单已通过并入账"}[kind]);
   } catch (error) {
-    const inline = form.querySelector(".delete-error");
+    const inline = form.querySelector(".form-error");
     if (inline) {
       inline.textContent = errorText(error);
       inline.hidden = false;
